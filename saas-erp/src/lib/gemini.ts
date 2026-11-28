@@ -77,9 +77,10 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
   }
 
   try {
+    // No parents join — that relationship doesn't exist on fee_records → students
     const { data } = await supabase
       .from('fee_records')
-      .select('paid_amount, total_amount, status, student_id, students(full_name, classes(name, section), parents(whatsapp_number, mobile_number))')
+      .select('paid_amount, total_amount, status, student_id, students(full_name, classes(name, section))')
       .eq('school_id', schoolId)
       .gte('month_year', monthStart)
       .lte('month_year', monthEnd);
@@ -91,16 +92,16 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
   try {
     const { data, count } = await supabase
       .from('complaints')
-      .select('id, title, description, parent_name, student_name, status', { count: 'exact' })
+      .select('id, title, description, status', { count: 'exact' })
       .eq('school_id', schoolId)
       .eq('status', 'open')
       .limit(5);
     openComplaints = count || 0;
     if (data) {
-      openComplaintList = data.map(c => ({
+      openComplaintList = data.map((c: any) => ({
         id: c.id,
         title: c.title || 'Complaint',
-        sender: c.parent_name || c.student_name || 'Parent',
+        sender: 'Parent/Guardian',
         description: c.description || ''
       }));
     }
@@ -112,15 +113,25 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
   try {
     const { data, count } = await supabase
       .from('leave_applications')
-      .select('id, reason, start_date, end_date, staff:staff_id(full_name)', { count: 'exact' })
+      .select('id, reason, start_date, end_date, staff_id', { count: 'exact' })
       .eq('school_id', schoolId)
       .eq('status', 'pending')
       .limit(5);
     pendingLeave = count || 0;
-    if (data) {
+    if (data && data.length > 0) {
+      // Fetch staff names separately to avoid join issues
+      const staffIds = data.map((l: any) => l.staff_id).filter(Boolean);
+      let staffNames: Record<string, string> = {};
+      if (staffIds.length > 0) {
+        const { data: staffData } = await supabase
+          .from('staff')
+          .select('id, full_name')
+          .in('id', staffIds);
+        (staffData || []).forEach((s: any) => { staffNames[s.id] = s.full_name; });
+      }
       pendingLeaveList = data.map((l: any) => ({
         id: l.id,
-        staffName: l.staff?.full_name || 'Staff Member',
+        staffName: staffNames[l.staff_id] || 'Staff Member',
         reason: l.reason || 'Personal Leave',
         dates: `${l.start_date || ''} to ${l.end_date || ''}`
       }));
@@ -174,7 +185,7 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
       name: f.students?.full_name || 'Student',
       class: f.students?.classes ? `${f.students.classes.name} (${f.students.classes.section})` : 'Class',
       dues: (Number(f.total_amount) || 0) - (Number(f.paid_amount) || 0),
-      phone: f.students?.parents?.whatsapp_number || f.students?.parents?.mobile_number || ''
+      phone: ''
     }));
 
   // Fetch classes with student counts
@@ -244,7 +255,7 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
   try {
     const { data: staffData } = await supabase
       .from('staff')
-      .select('full_name, designation, subject_specialization')
+      .select('full_name, designation')
       .eq('school_id', schoolId)
       .eq('is_active', true)
       .order('designation')
@@ -253,7 +264,6 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
       staffByDesignation = staffData.map((s: any) => ({
         name: s.full_name || 'Staff',
         designation: s.designation || 'Teacher',
-        subject: s.subject_specialization || undefined
       }));
     }
   } catch (e) {
