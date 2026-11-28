@@ -32,118 +32,71 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
   const monthStart = `${currentMonth}-01`;
   const monthEndDate = new Date(new Date(monthStart).getFullYear(), new Date(monthStart).getMonth() + 1, 0);
   const monthEnd = monthEndDate.toISOString().split('T')[0];
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-  let studentCount: number | null = null;
-  let staffCount: number | null = null;
-  let attData: any[] = [];
-  let feeData: any[] = [];
-  let openComplaints = 0;
+  // Run all independent queries in parallel
+  const [
+    studentCountRes,
+    staffCountRes,
+    attRes,
+    feeRes,
+    complaintsRes,
+    leaveRes,
+    classDataRes,
+    timetableRes,
+    staffDesigRes,
+    recentAdmissionsRes,
+  ] = await Promise.allSettled([
+    supabase.from('students').select('*', { count: 'exact', head: true }).eq('school_id', schoolId).eq('status', 'active').eq('is_deleted', false),
+    supabase.from('staff').select('*', { count: 'exact', head: true }).eq('school_id', schoolId).eq('is_active', true),
+    supabase.from('attendance').select('status, student_id, staff_id, students(full_name, roll_number, class_id, classes(name, section))').eq('school_id', schoolId).eq('date', today),
+    supabase.from('fee_records').select('paid_amount, total_amount, status, student_id, students(full_name, classes(name, section))').eq('school_id', schoolId).gte('month_year', monthStart).lte('month_year', monthEnd),
+    supabase.from('complaints').select('id, title, description, status', { count: 'exact' }).eq('school_id', schoolId).eq('status', 'open').limit(5),
+    supabase.from('leave_applications').select('id, reason, start_date, end_date, staff_id', { count: 'exact' }).eq('school_id', schoolId).eq('status', 'pending').limit(5),
+    supabase.from('classes').select('id, name, section').eq('school_id', schoolId).order('name').order('section'),
+    supabase.from('timetable').select('teacher_id, staff:teacher_id(full_name)').eq('school_id', schoolId).not('teacher_id', 'is', null),
+    supabase.from('staff').select('full_name, designation').eq('school_id', schoolId).eq('is_active', true).order('designation').limit(50),
+    supabase.from('students').select('*', { count: 'exact', head: true }).eq('school_id', schoolId).eq('status', 'active').eq('is_deleted', false).gte('created_at', thirtyDaysAgo.toISOString()),
+  ]);
+
+  const studentCount = studentCountRes.status === 'fulfilled' ? (studentCountRes.value.count ?? null) : null;
+  const staffCount = staffCountRes.status === 'fulfilled' ? (staffCountRes.value.count ?? null) : null;
+  const attData: any[] = attRes.status === 'fulfilled' ? (attRes.value.data || []) : [];
+  const feeData: any[] = feeRes.status === 'fulfilled' ? (feeRes.value.data || []) : [];
+
+  const complaintsData = complaintsRes.status === 'fulfilled' ? complaintsRes.value : { data: [], count: 0 };
+  const openComplaints = complaintsData.count || 0;
+  const openComplaintList = (complaintsData.data || []).map((c: any) => ({
+    id: c.id,
+    title: c.title || 'Complaint',
+    sender: 'Parent/Guardian',
+    description: c.description || ''
+  }));
+
+  // Handle leave applications (with fallback to leave_requests)
   let pendingLeave = 0;
   let pendingLeaveList: any[] = [];
-  let openComplaintList: any[] = [];
-
-  try {
-    const { count } = await supabase
-      .from('students')
-      .select('*', { count: 'exact', head: true })
-      .eq('school_id', schoolId)
-      .eq('status', 'active')
-      .eq('is_deleted', false);
-    studentCount = count;
-  } catch (e) {
-    console.warn('Could not fetch student count:', e);
-  }
-
-  try {
-    const { count } = await supabase
-      .from('staff')
-      .select('*', { count: 'exact', head: true })
-      .eq('school_id', schoolId)
-      .eq('is_active', true);
-    staffCount = count;
-  } catch (e) {
-    console.warn('Could not fetch staff count:', e);
-  }
-
-  try {
-    const { data } = await supabase
-      .from('attendance')
-      .select('status, student_id, staff_id, students(full_name, roll_number, class_id, classes(name, section))')
-      .eq('school_id', schoolId)
-      .eq('date', today);
-    if (data) attData = data;
-  } catch (e) {
-    console.warn('Could not fetch attendance:', e);
-  }
-
-  try {
-    // No parents join — that relationship doesn't exist on fee_records → students
-    const { data } = await supabase
-      .from('fee_records')
-      .select('paid_amount, total_amount, status, student_id, students(full_name, classes(name, section))')
-      .eq('school_id', schoolId)
-      .gte('month_year', monthStart)
-      .lte('month_year', monthEnd);
-    if (data) feeData = data;
-  } catch (e) {
-    console.warn('Could not fetch fees:', e);
-  }
-
-  try {
-    const { data, count } = await supabase
-      .from('complaints')
-      .select('id, title, description, status', { count: 'exact' })
-      .eq('school_id', schoolId)
-      .eq('status', 'open')
-      .limit(5);
-    openComplaints = count || 0;
-    if (data) {
-      openComplaintList = data.map((c: any) => ({
-        id: c.id,
-        title: c.title || 'Complaint',
-        sender: 'Parent/Guardian',
-        description: c.description || ''
-      }));
-    }
-  } catch (e) {
-    console.warn('Could not fetch complaints:', e);
-  }
-
-  // Check leave applications (support both leave_applications and leave_requests)
-  try {
-    const { data, count } = await supabase
-      .from('leave_applications')
-      .select('id, reason, start_date, end_date, staff_id', { count: 'exact' })
-      .eq('school_id', schoolId)
-      .eq('status', 'pending')
-      .limit(5);
-    pendingLeave = count || 0;
-    if (data && data.length > 0) {
-      // Fetch staff names separately to avoid join issues
-      const staffIds = data.map((l: any) => l.staff_id).filter(Boolean);
+  if (leaveRes.status === 'fulfilled' && !leaveRes.value.error) {
+    pendingLeave = leaveRes.value.count || 0;
+    const leaveData = leaveRes.value.data || [];
+    if (leaveData.length > 0) {
+      const staffIds = leaveData.map((l: any) => l.staff_id).filter(Boolean);
       let staffNames: Record<string, string> = {};
       if (staffIds.length > 0) {
-        const { data: staffData } = await supabase
-          .from('staff')
-          .select('id, full_name')
-          .in('id', staffIds);
-        (staffData || []).forEach((s: any) => { staffNames[s.id] = s.full_name; });
+        const { data: sData } = await supabase.from('staff').select('id, full_name').in('id', staffIds);
+        (sData || []).forEach((s: any) => { staffNames[s.id] = s.full_name; });
       }
-      pendingLeaveList = data.map((l: any) => ({
+      pendingLeaveList = leaveData.map((l: any) => ({
         id: l.id,
         staffName: staffNames[l.staff_id] || 'Staff Member',
         reason: l.reason || 'Personal Leave',
         dates: `${l.start_date || ''} to ${l.end_date || ''}`
       }));
     }
-  } catch {
+  } else {
     try {
-      const { data, count } = await supabase
-        .from('leave_requests')
-        .select('id, reason, start_date, end_date, staff_name', { count: 'exact' })
-        .eq('school_id', schoolId)
-        .eq('status', 'pending')
-        .limit(5);
+      const { data, count } = await supabase.from('leave_requests').select('id, reason, start_date, end_date, staff_name', { count: 'exact' }).eq('school_id', schoolId).eq('status', 'pending').limit(5);
       pendingLeave = count || 0;
       if (data) {
         pendingLeaveList = data.map((l: any) => ({
@@ -188,29 +141,17 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
       phone: ''
     }));
 
-  // Fetch classes with student counts
+  // Build classes with student counts (using already-fetched data where possible)
   let classes: { id: string; name: string; section: string; studentCount: number }[] = [];
-  try {
-    const { data: classData } = await supabase
-      .from('classes')
-      .select('id, name, section')
-      .eq('school_id', schoolId)
-      .order('name').order('section');
-    if (classData) {
-      const { data: studentClasses } = await supabase
-        .from('students')
-        .select('class_id')
-        .eq('school_id', schoolId)
-        .eq('status', 'active')
-        .eq('is_deleted', false);
-      const countMap: Record<string, number> = {};
-      (studentClasses || []).forEach((s: any) => {
-        if (s.class_id) countMap[s.class_id] = (countMap[s.class_id] || 0) + 1;
-      });
-      classes = classData.map((c: any) => ({ ...c, studentCount: countMap[c.id] || 0 }));
-    }
-  } catch (e) {
-    console.warn('Could not fetch classes:', e);
+  if (classDataRes.status === 'fulfilled' && classDataRes.value.data) {
+    const classData = classDataRes.value.data;
+    // Re-use attData's class_id counts as approximation, fill rest from a targeted query
+    const { data: studentClasses } = await supabase.from('students').select('class_id').eq('school_id', schoolId).eq('status', 'active').eq('is_deleted', false);
+    const countMap: Record<string, number> = {};
+    (studentClasses || []).forEach((s: any) => {
+      if (s.class_id) countMap[s.class_id] = (countMap[s.class_id] || 0) + 1;
+    });
+    classes = classData.map((c: any) => ({ ...c, studentCount: countMap[c.id] || 0 }));
   }
 
   // Compute class-wise attendance from existing attData
@@ -223,69 +164,30 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
     return { name: cls.name, section: cls.section, present, absent, total, pct };
   }).filter(c => c.total > 0);
 
-  // Fetch teacher workload from timetable (periods per week)
+  // Build teacher workload from already-fetched timetable data
   let teacherWorkload: { name: string; periods: number }[] = [];
-  try {
-    const { data: ttData } = await supabase
-      .from('timetable')
-      .select('teacher_id, staff:teacher_id(full_name)')
-      .eq('school_id', schoolId)
-      .not('teacher_id', 'is', null);
-    if (ttData) {
-      const wlMap: Record<string, { name: string; count: number }> = {};
-      ttData.forEach((row: any) => {
-        const tid = row.teacher_id;
-        const name = row.staff?.full_name;
-        if (tid && name) {
-          if (!wlMap[tid]) wlMap[tid] = { name, count: 0 };
-          wlMap[tid].count++;
-        }
-      });
-      teacherWorkload = Object.values(wlMap)
-        .map(t => ({ name: t.name, periods: t.count }))
-        .sort((a, b) => b.periods - a.periods)
-        .slice(0, 10);
-    }
-  } catch (e) {
-    console.warn('Could not fetch teacher workload:', e);
+  if (timetableRes.status === 'fulfilled' && timetableRes.value.data) {
+    const wlMap: Record<string, { name: string; count: number }> = {};
+    timetableRes.value.data.forEach((row: any) => {
+      const tid = row.teacher_id;
+      const name = row.staff?.full_name;
+      if (tid && name) {
+        if (!wlMap[tid]) wlMap[tid] = { name, count: 0 };
+        wlMap[tid].count++;
+      }
+    });
+    teacherWorkload = Object.values(wlMap)
+      .map(t => ({ name: t.name, periods: t.count }))
+      .sort((a, b) => b.periods - a.periods)
+      .slice(0, 10);
   }
 
-  // Fetch staff with designation/role
-  let staffByDesignation: { name: string; designation: string; subject?: string }[] = [];
-  try {
-    const { data: staffData } = await supabase
-      .from('staff')
-      .select('full_name, designation')
-      .eq('school_id', schoolId)
-      .eq('is_active', true)
-      .order('designation')
-      .limit(50);
-    if (staffData) {
-      staffByDesignation = staffData.map((s: any) => ({
-        name: s.full_name || 'Staff',
-        designation: s.designation || 'Teacher',
-      }));
-    }
-  } catch (e) {
-    console.warn('Could not fetch staff designations:', e);
-  }
+  const staffByDesignation: { name: string; designation: string; subject?: string }[] =
+    staffDesigRes.status === 'fulfilled' && staffDesigRes.value.data
+      ? staffDesigRes.value.data.map((s: any) => ({ name: s.full_name || 'Staff', designation: s.designation || 'Teacher' }))
+      : [];
 
-  // Count recent admissions (last 30 days)
-  let recentAdmissions = 0;
-  try {
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const { count } = await supabase
-      .from('students')
-      .select('*', { count: 'exact', head: true })
-      .eq('school_id', schoolId)
-      .eq('status', 'active')
-      .eq('is_deleted', false)
-      .gte('created_at', thirtyDaysAgo.toISOString());
-    recentAdmissions = count || 0;
-  } catch (e) {
-    console.warn('Could not fetch recent admissions:', e);
-  }
+  const recentAdmissions = recentAdmissionsRes.status === 'fulfilled' ? (recentAdmissionsRes.value.count || 0) : 0;
 
   return {
     studentCount: studentCount ?? null,
