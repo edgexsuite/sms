@@ -62,10 +62,13 @@ export default function AiAssistant() {
   );
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages, isLoading]);
+    if (!isOpen || !scrollRef.current) return;
+    // small delay so the open animation doesn't fight the scroll
+    const id = setTimeout(() => {
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }, 60);
+    return () => clearTimeout(id);
+  }, [messages, isLoading, isOpen]);
 
   useEffect(() => {
     try {
