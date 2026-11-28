@@ -22,6 +22,8 @@ export interface SchoolContext {
   classAttendance?: { name: string; section: string; present: number; absent: number; total: number; pct: number }[];
   recentAdmissions?: number;
   examCount?: number;
+  teacherWorkload?: { name: string; periods: number }[];
+  staffByDesignation?: { name: string; designation: string; subject?: string }[];
 }
 
 export async function fetchSchoolContext(schoolId: string): Promise<SchoolContext> {
@@ -210,6 +212,54 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
     return { name: cls.name, section: cls.section, present, absent, total, pct };
   }).filter(c => c.total > 0);
 
+  // Fetch teacher workload from timetable (periods per week)
+  let teacherWorkload: { name: string; periods: number }[] = [];
+  try {
+    const { data: ttData } = await supabase
+      .from('timetable')
+      .select('teacher_id, staff:teacher_id(full_name)')
+      .eq('school_id', schoolId)
+      .not('teacher_id', 'is', null);
+    if (ttData) {
+      const wlMap: Record<string, { name: string; count: number }> = {};
+      ttData.forEach((row: any) => {
+        const tid = row.teacher_id;
+        const name = row.staff?.full_name;
+        if (tid && name) {
+          if (!wlMap[tid]) wlMap[tid] = { name, count: 0 };
+          wlMap[tid].count++;
+        }
+      });
+      teacherWorkload = Object.values(wlMap)
+        .map(t => ({ name: t.name, periods: t.count }))
+        .sort((a, b) => b.periods - a.periods)
+        .slice(0, 10);
+    }
+  } catch (e) {
+    console.warn('Could not fetch teacher workload:', e);
+  }
+
+  // Fetch staff with designation/role
+  let staffByDesignation: { name: string; designation: string; subject?: string }[] = [];
+  try {
+    const { data: staffData } = await supabase
+      .from('staff')
+      .select('full_name, designation, subject_specialization')
+      .eq('school_id', schoolId)
+      .eq('is_active', true)
+      .order('designation')
+      .limit(50);
+    if (staffData) {
+      staffByDesignation = staffData.map((s: any) => ({
+        name: s.full_name || 'Staff',
+        designation: s.designation || 'Teacher',
+        subject: s.subject_specialization || undefined
+      }));
+    }
+  } catch (e) {
+    console.warn('Could not fetch staff designations:', e);
+  }
+
   // Count recent admissions (last 30 days)
   let recentAdmissions = 0;
   try {
@@ -246,7 +296,9 @@ export async function fetchSchoolContext(schoolId: string): Promise<SchoolContex
     openComplaintList,
     classes,
     classAttendance,
-    recentAdmissions
+    recentAdmissions,
+    teacherWorkload,
+    staffByDesignation
   };
 }
 
@@ -269,6 +321,10 @@ export function buildSystemPrompt(ctx: SchoolContext, schoolName: string): strin
     ? ctx.classAttendance.slice(0, 6).map(c => `${c.name} ${c.section}: ${c.pct}% (${c.absent} absent)`).join(', ')
     : '';
 
+  const workloadLine = ctx.teacherWorkload && ctx.teacherWorkload.length > 0
+    ? ctx.teacherWorkload.slice(0, 5).map(t => `${t.name} (${t.periods} periods/week)`).join(', ')
+    : 'Not loaded';
+
   return `You are EduBot, the AI Assistant and Executive Copilot for ${schoolName}.
 You have FULL CONTROL of the school portal. You can navigate to any page, execute administrative tasks, answer questions from live school data, and guide users on how to use every feature.
 
@@ -283,6 +339,7 @@ You have FULL CONTROL of the school portal. You can navigate to any page, execut
 - Pending Staff Leaves: ${ctx.pendingLeave}
 - Classes: ${classesLine}
 ${classAttLine ? `- Class-wise Attendance: ${classAttLine}` : ''}
+- Teacher Workload (top): ${workloadLine}
 
 == Portal Navigation Map ==
 Use navigate_to with these exact paths to open any page:
@@ -566,8 +623,39 @@ async function* runBuiltInSchoolAgent(
     return;
   }
 
-  // ── 10. Staff / Teacher Queries ───────────────────────────────────────────
-  if (q.includes('staff') || q.includes('teacher') || q.includes('how many teacher') || q.includes('total staff')) {
+  // ── 10. Teacher Workload Queries ──────────────────────────────────────────
+  if (q.includes('workload') || q.includes('busiest teacher') || q.includes('most period') || q.includes('highest workload') || q.includes('which teacher') || (q.includes('teacher') && (q.includes('period') || q.includes('load') || q.includes('assign') || q.includes('class')))) {
+    if (ctx.teacherWorkload && ctx.teacherWorkload.length > 0) {
+      const top = ctx.teacherWorkload[0];
+      const list = ctx.teacherWorkload.map((t, i) => `${i + 1}. **${t.name}** — ${t.periods} periods/week`).join('\n');
+      yield* streamText(`Here is the teacher workload ranking at **${schoolName}**:\n\n${list}\n\n**${top.name}** has the highest workload with **${top.periods} periods per week**.\n\n[[TASK: navigate_to, { "path": "/timetable", "label": "Open Timetable" }]]`);
+    } else {
+      yield* streamText(`Teacher workload data is not available yet — the timetable may not have assignments. Open the timetable to assign periods:\n\n[[TASK: navigate_to, { "path": "/timetable", "label": "Open Timetable" }]]`);
+    }
+    return;
+  }
+
+  // ── 11. Who Is / Find Staff by Name or Role ───────────────────────────────
+  if (q.includes('who is') || q.includes('who are') || q.includes('find teacher') || q.includes('find staff') || (q.includes('coordinator') || q.includes('principal') || q.includes('incharge') || q.includes('vice principal') || q.includes('head of'))) {
+    const keyword = q.replace(/who is|who are|find|the|a|our/g, '').trim();
+    if (ctx.staffByDesignation && ctx.staffByDesignation.length > 0) {
+      const matches = ctx.staffByDesignation.filter(s =>
+        s.designation?.toLowerCase().includes(keyword) ||
+        s.name?.toLowerCase().includes(keyword) ||
+        (s.subject && s.subject.toLowerCase().includes(keyword))
+      );
+      if (matches.length > 0) {
+        const list = matches.map(s => `• **${s.name}** — ${s.designation}${s.subject ? ` (${s.subject})` : ''}`).join('\n');
+        yield* streamText(`Here are the matching staff members:\n\n${list}\n\n[[TASK: navigate_to, { "path": "/staff", "label": "Open Staff Directory" }]]`);
+        return;
+      }
+    }
+    yield* streamText(`I couldn't find that specific staff member in my snapshot. Open the staff directory to search:\n\n[[TASK: navigate_to, { "path": "/staff", "label": "Search Staff Directory" }]]`);
+    return;
+  }
+
+  // ── 12. General Staff Count ───────────────────────────────────────────────
+  if (q.includes('how many staff') || q.includes('total staff') || q.includes('how many teacher') || q.includes('staff count')) {
     yield* streamText(`${schoolName} has **${ctx.staffCount ?? 'unknown'} active staff members**.\n\nTo view the full staff directory:\n\n[[TASK: navigate_to, { "path": "/staff", "label": "Open Staff Directory" }]]`);
     return;
   }
@@ -665,7 +753,29 @@ async function* runBuiltInSchoolAgent(
     return;
   }
 
-  // ── 22. School Summary / Dashboard ────────────────────────────────────────
+  // ── 22. Unknown question — honest fallback ────────────────────────────────
+  // Check if it looks like a specific data question we can't answer
+  const isDataQuestion = q.includes('?') || q.startsWith('who') || q.startsWith('what') || q.startsWith('when') || q.startsWith('how many') || q.startsWith('which') || q.startsWith('where');
+
+  if (isDataQuestion) {
+    const classCount = ctx.classes ? ctx.classes.length : '—';
+    const reply = `I don't have enough detail in my current snapshot to answer that specific question. Here is what I do know about **${schoolName}** today:
+
+• Students: **${ctx.studentCount ?? '—'}** | Staff: **${ctx.staffCount ?? '—'}** | Classes: **${classCount}**
+• Attendance: **${ctx.attPct !== null ? ctx.attPct + '%' : 'Pending'}** | Fee: **${ctx.collectionPct !== null ? ctx.collectionPct + '%' : 'In progress'}**
+
+For more specific data, try asking me:
+• "Which teacher has the highest workload?" — I have timetable data
+• "Who is absent today?" — I have today's attendance
+• "Who is the coordinator?" — I have staff designations
+• "Show fee defaulters" — I have this month's fee records
+
+Or navigate directly to the section you need:
+[[TASK: navigate_to, { "path": "/staff", "label": "Open Staff Directory" }]]`;
+    yield* streamText(reply);
+    return;
+  }
+
   const classCount = ctx.classes ? ctx.classes.length : '—';
   const reply = `Hello! I am **EduBot**, your AI Executive Copilot for **${schoolName}**.
 
@@ -679,12 +789,12 @@ async function* runBuiltInSchoolAgent(
 • Pending Leaves: **${ctx.pendingLeave}**
 
 **I can help you with:**
+• "Which teacher has the highest workload?" — live timetable data
+• "Who is absent today?" — live attendance answers
+• "Who is the school coordinator?" — staff directory lookup
 • "How do I add a student?" — step-by-step guides
-• "Who is absent today?" — live data answers
 • "Show me fee defaulters" — actionable reports
-• "Take me to timetable" — instant navigation
-• "Draft a holiday notice" — ready-to-broadcast circulars
-• "Approve staff leaves" — one-click actions`;
+• "Take me to timetable" — instant navigation`;
 
   yield* streamText(reply);
 }
