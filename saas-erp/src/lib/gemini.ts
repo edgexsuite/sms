@@ -830,6 +830,7 @@ export async function* streamGemini(
   // If Gemini API Key is configured, attempt official Google Gemini streaming
   if (apiKey && apiKey !== 'YOUR_GEMINI_API_KEY') {
     const candidateModels = ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"];
+    let lastError: any = null;
     for (const model of candidateModels) {
       try {
         const ai = new GoogleGenAI({ apiKey });
@@ -868,8 +869,18 @@ export async function* streamGemini(
         }
 
         if (streamedAny) return;
-      } catch (err) {
-        console.warn(`Gemini model ${model} failed, trying next option:`, err);
+      } catch (err: any) {
+        lastError = err;
+        console.error(`Gemini model ${model} failed:`, err?.message || err);
+      }
+    }
+    // All Gemini models failed — surface error so it's visible in the chat
+    if (lastError) {
+      const msg = lastError?.message || String(lastError);
+      console.error('All Gemini models failed. Last error:', msg);
+      // If it looks like an auth/key error, tell the user immediately
+      if (msg.includes('API_KEY') || msg.includes('401') || msg.includes('403') || msg.includes('invalid') || msg.includes('INVALID')) {
+        yield `⚠️ **Gemini API Error:** ${msg}\n\nPlease check your VITE_GEMINI_API_KEY in Vercel environment variables. Using built-in fallback for now.\n\n---\n\n`;
       }
     }
   }
