@@ -754,7 +754,6 @@ async function* runBuiltInSchoolAgent(
   }
 
   // ── 22. Unknown question — honest fallback ────────────────────────────────
-  // Check if it looks like a specific data question we can't answer
   const isDataQuestion = q.includes('?') || q.startsWith('who') || q.startsWith('what') || q.startsWith('when') || q.startsWith('how many') || q.startsWith('which') || q.startsWith('where');
 
   if (isDataQuestion) {
