@@ -175,6 +175,16 @@ export default function AiAssistant() {
         navigate(params.path);
         setIsOpen(false);
       }
+      else if (taskName === 'search_student') {
+        const q = encodeURIComponent(params.query || '');
+        navigate(`/students${q ? `?search=${q}` : ''}`);
+        setIsOpen(false);
+      }
+      else if (taskName === 'show_classes') {
+        // display handled in renderMessageContent; also offer navigation
+        setTaskFeedback('Class data loaded below.');
+        setTimeout(() => setTaskFeedback(null), 2500);
+      }
     } catch (err: any) {
       console.error('Task execution failed:', err);
       setTaskFeedback(`❌ Task Failed: ${err.message || 'Unknown error'}`);
@@ -391,6 +401,53 @@ export default function AiAssistant() {
           </div>
         );
       }
+      else if (taskName === 'search_student') {
+        taskBlock = (
+          <div className="mt-2.5">
+            <button
+              onClick={() => executeTask('search_student', params)}
+              className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+            >
+              <Users className="w-3.5 h-3.5" /> Search Students{params.query ? ` for "${params.query}"` : ''}
+            </button>
+          </div>
+        );
+      }
+      else if (taskName === 'show_classes' && schoolContext?.classes) {
+        taskBlock = (
+          <div className="mt-3 p-3 rounded-2xl bg-violet-50 border border-violet-100 flex flex-col gap-2 text-xs">
+            <span className="font-bold text-violet-950 flex items-center gap-1.5">
+              <Brain className="w-3.5 h-3.5 text-violet-600" />
+              Classes at {schoolInfo?.name || 'School'} ({schoolContext.classes.length} total)
+            </span>
+            <div className="space-y-1 max-h-40 overflow-y-auto">
+              {schoolContext.classes.map((c, i) => {
+                const att = schoolContext.classAttendance?.find(a => a.name === c.name && a.section === c.section);
+                return (
+                  <div key={i} className="flex items-center justify-between bg-white p-2 rounded-xl border border-violet-100">
+                    <span className="font-semibold text-slate-800">{c.name} {c.section}</span>
+                    <div className="flex items-center gap-2 text-[10px]">
+                      <span className="text-slate-500">{c.studentCount} students</span>
+                      {att && att.pct >= 0 && (
+                        <span className={cn(
+                          'px-1.5 py-0.5 rounded-full font-bold',
+                          att.pct >= 80 ? 'bg-emerald-100 text-emerald-700' : att.pct >= 60 ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700'
+                        )}>{att.pct}% att.</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              onClick={() => { navigate('/students'); setIsOpen(false); }}
+              className="text-[11px] font-bold text-violet-700 hover:underline text-left mt-1"
+            >
+              Open Student Registry →
+            </button>
+          </div>
+        );
+      }
     }
 
     return (
@@ -494,18 +551,19 @@ export default function AiAssistant() {
                       How can I help you today?
                     </h4>
                     <p className="text-[#86868b] text-[12px] max-w-[280px] mt-1 leading-normal">
-                      I can complete administrative tasks like broadcasting holiday notices, reviewing absentees, and messaging fee defaulters.
+                      I can answer questions, navigate the portal, execute tasks, and guide you through every feature.
                     </p>
                   </div>
 
                   {/* Quick Task Pills */}
                   <div className="grid grid-cols-1 gap-1.5 w-full pt-1">
                     {[
-                      { icon: '📢', label: 'Draft a Smog Holiday Notice', query: 'Draft a smog holiday notice for tomorrow and prepare broadcast' },
-                      { icon: '📊', label: "Summarize Today's Attendance", query: "Who is absent today? Show today's attendance summary" },
-                      { icon: '💳', label: 'Check Fee Collection & Defaulters', query: 'Show current fee collection status and top unpaid accounts' },
-                      { icon: '📝', label: 'Review Pending Staff Leaves', query: 'Show pending staff leave applications' },
-                      { icon: '🤝', label: 'Draft Parent Meeting (PTM) Circular', query: 'Draft an official circular for Parent-Teacher Meeting this Saturday' }
+                      { icon: '📊', label: "Today's Attendance Summary", query: "Who is absent today? Show today's attendance summary with class breakdown" },
+                      { icon: '💳', label: 'Fee Collection & Defaulters', query: 'Show current fee collection status and top unpaid accounts' },
+                      { icon: '🏫', label: 'Show All Classes & Students', query: 'Show all classes and student counts' },
+                      { icon: '📢', label: 'Draft a Holiday Notice', query: 'Draft a smog holiday notice for tomorrow and prepare broadcast' },
+                      { icon: '❓', label: 'How do I collect a fee?', query: 'How do I collect a fee payment from a student?' },
+                      { icon: '📝', label: 'Review Pending Staff Leaves', query: 'Show pending staff leave applications' }
                     ].map((item, i) => (
                       <button
                         key={i}
