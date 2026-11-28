@@ -829,7 +829,7 @@ export async function* streamGemini(
 
   // If Gemini API Key is configured, attempt official Google Gemini streaming
   if (apiKey && apiKey !== 'YOUR_GEMINI_API_KEY') {
-    const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
+    const candidateModels = ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"];
     for (const model of candidateModels) {
       try {
         const ai = new GoogleGenAI({ apiKey });
