@@ -7,7 +7,7 @@ import {
   Minus, Plus, RotateCcw, Palette,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { TEMPLATES, TemplateId, CardTemplate } from '../../lib/idCardTemplates';
+import { TEMPLATES, TemplateId, CardTemplate, STAFF_CARD_FIELDS } from '../../lib/idCardTemplates';
 
 const STUDENT_FIELDS = [
   { id: 'roll_number', label: 'Roll Number' },
@@ -20,14 +20,7 @@ const STUDENT_FIELDS = [
   { id: 'address', label: 'Home Address' },
 ];
 
-const STAFF_FIELDS = [
-  { id: 'designation', label: 'Designation' },
-  { id: 'role', label: 'Security Role' },
-  { id: 'department', label: 'Department' },
-  { id: 'joining_date', label: 'Joining Date' },
-  { id: 'whatsapp_number', label: 'WhatsApp' },
-  { id: 'ref_id', label: 'Reference ID' },
-];
+const STAFF_FIELDS = STAFF_CARD_FIELDS;
 
 /* ── Default customization values ───────────────────────────────────────── */
 export interface CardCustomization {
@@ -89,6 +82,15 @@ const SAMPLE_STAFF = {
   schoolName: 'The Edge School',
   schoolLogo: 'https://api.dicebear.com/7.x/initials/svg?seed=ES',
   qrValue: JSON.stringify({ type: 'staff_attendance', staff_id: 'preview' }),
+  qualification: 'M.Sc. Chemistry, B.Ed',
+  fatherName: 'Imtiaz Ahmed',
+  cnic: '35202-1234567-8',
+  dob: '1990-05-12',
+  gender: 'Female',
+  mobile: '+92 300 7654321',
+  email: 'sara@edgeschool.pk',
+  address: '12-B Model Town, Lahore',
+  employmentType: 'full-time',
 };
 
 /* ── Slider component ───────────────────────────────────────────────────── */
@@ -156,6 +158,8 @@ export default function IDCardSettings() {
   const [staffCustom, setStaffCustom] = useState<CardCustomization>({ ...DEFAULT_CUSTOM });
   const [studentHideHeader, setStudentHideHeader] = useState<boolean>(false);
   const [staffHideHeader, setStaffHideHeader] = useState<boolean>(false);
+  const [schoolAddress, setSchoolAddress] = useState<string>('');           // from school profile
+  const [staffSchoolAddress, setStaffSchoolAddress] = useState<string>(''); // optional card-only override
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -168,6 +172,9 @@ export default function IDCardSettings() {
       .from('id_card_settings')
       .select('*')
       .eq('school_id', userRole?.school_id);
+
+    const { data: school } = await supabase.from('schools').select('address').eq('id', userRole?.school_id).maybeSingle();
+    setSchoolAddress(school?.address || '');
 
     if (data) {
       const student = data.find(d => d.card_type === 'student');
@@ -183,6 +190,7 @@ export default function IDCardSettings() {
         if (staff.template) setStaffTemplate(staff.template as TemplateId);
         if (staff.layout_config?.customization) setStaffCustom({ ...DEFAULT_CUSTOM, ...staff.layout_config.customization });
         if (staff.layout_config?.hideSchoolHeader !== undefined) setStaffHideHeader(Boolean(staff.layout_config.hideSchoolHeader));
+        setStaffSchoolAddress(staff.layout_config?.schoolAddress || '');
       }
     }
     setLoading(false);
@@ -226,7 +234,9 @@ export default function IDCardSettings() {
         card_type: activeTab,
         fields:    targetFields,
         template:  targetTemplate,
-        layout_config: { customization: targetCustom, hideSchoolHeader: targetHideHeader },
+        layout_config: activeTab === 'staff'
+          ? { customization: targetCustom, hideSchoolHeader: targetHideHeader, schoolAddress: staffSchoolAddress.trim() }
+          : { customization: targetCustom, hideSchoolHeader: targetHideHeader },
       }, { onConflict: 'school_id,card_type' });
 
     setMessage(error
@@ -253,7 +263,8 @@ export default function IDCardSettings() {
   /* Preview card props */
   const previewProps = activeTab === 'student'
     ? { ...SAMPLE_STUDENT, activeFields: studentFields, template: studentTemplate, customization: studentCustom, hideSchoolHeader: studentHideHeader }
-    : { ...SAMPLE_STAFF,   activeFields: staffFields,   template: staffTemplate,  customization: staffCustom, hideSchoolHeader: staffHideHeader };
+    : { ...SAMPLE_STAFF,   activeFields: staffFields,   template: staffTemplate,  customization: staffCustom, hideSchoolHeader: staffHideHeader,
+        schoolAddress: staffSchoolAddress.trim() || schoolAddress || '24 Garden Town, Lahore' };
 
   /* Scale the physical mm card to fit the preview panel. */
   const SCALE = isHorizontal ? 0.60 : 0.72;
@@ -472,6 +483,23 @@ export default function IDCardSettings() {
                 ))}
               </div>
             </div>
+
+            {/* School address (staff card) */}
+            {activeTab === 'staff' && currentFields.includes('school_address') && (
+              <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 space-y-2">
+                <p className="text-xs font-bold text-slate-800 uppercase tracking-tight">School Address on Card</p>
+                <p className="text-[10px] text-slate-400 font-medium">
+                  Leave empty to use the address from School Profile{schoolAddress ? `: "${schoolAddress}"` : ' (not set yet)'}.
+                </p>
+                <textarea
+                  value={staffSchoolAddress}
+                  onChange={e => setStaffSchoolAddress(e.target.value)}
+                  rows={2}
+                  placeholder={schoolAddress || 'e.g. 24 Garden Town, Lahore'}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+            )}
 
             {/* Info footer */}
             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-start gap-3">

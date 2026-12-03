@@ -67,6 +67,17 @@ export interface StaffCardProps {
   activeFields: string[];
   customization?: CardCustomization;
   hideSchoolHeader?: boolean;
+  // Optional extra staff details (printed only when ticked in activeFields)
+  qualification?: string | null;
+  fatherName?: string | null;
+  cnic?: string | null;
+  dob?: string | null;
+  gender?: string | null;
+  mobile?: string | null;
+  email?: string | null;
+  address?: string | null;
+  employmentType?: string | null;
+  schoolAddress?: string | null;
 }
 
 export type CardProps = StudentCardProps | StaffCardProps;
@@ -83,6 +94,82 @@ function getCustom(props: CardProps): CardCustomization {
   return { ...DEFAULT_CUSTOM, ...(props as any).customization };
 }
 
+/* ── Staff card field catalogue (shared by ID Card Designer + Staff ID Cards) ── */
+export const STAFF_CARD_FIELDS: { id: string; label: string }[] = [
+  { id: 'designation',     label: 'Designation' },
+  { id: 'department',      label: 'Department' },
+  { id: 'joining_date',    label: 'Joining Date' },
+  { id: 'ref_id',          label: 'Reference ID' },
+  { id: 'qualification',   label: 'Qualification' },
+  { id: 'father_name',     label: 'Father / Husband Name' },
+  { id: 'cnic',            label: 'CNIC / ID Number' },
+  { id: 'dob',             label: 'Date of Birth' },
+  { id: 'gender',          label: 'Gender' },
+  { id: 'mobile_number',   label: 'Mobile Number' },
+  { id: 'whatsapp_number', label: 'WhatsApp' },
+  { id: 'email',           label: 'Email' },
+  { id: 'address',         label: 'Home Address' },
+  { id: 'employment_type', label: 'Employment Type' },
+  { id: 'school_address',  label: 'School Address' },
+];
+
+export const DEFAULT_STAFF_CARD_FIELDS = ['designation', 'department', 'joining_date', 'ref_id'];
+
+/** Extra "Label: value" lines for a staff card, in print order. Only ticked + non-empty fields. */
+export function getStaffExtraLines(p: any, includeSchoolAddress = false): { key: string; label: string; value: string }[] {
+  const f: string[] = p.activeFields || [];
+  const out: { key: string; label: string; value: string }[] = [];
+  const add = (key: string, label: string, value: any) => {
+    const v = value == null ? '' : String(value).trim();
+    if (f.includes(key) && v) out.push({ key, label, value: v });
+  };
+  add('qualification', 'Qual', p.qualification);
+  add('father_name', 'F/H Name', p.fatherName);
+  add('cnic', 'CNIC', p.cnic);
+  add('dob', 'DOB', p.dob);
+  add('gender', 'Gender', p.gender);
+  add('mobile_number', 'Mobile', p.mobile);
+  add('whatsapp_number', 'WhatsApp', p.phone);
+  add('email', 'Email', p.email);
+  add('address', 'Address', p.address);
+  add('employment_type', 'Type', p.employmentType);
+  if (includeSchoolAddress) add('school_address', 'School', p.schoolAddress);
+  return out;
+}
+
+/** True when the school address should be printed inside the card header. */
+function showHeaderAddress(p: any, hideHeader: boolean): boolean {
+  return !hideHeader && p.mode === 'staff' && (p.activeFields || []).includes('school_address') && !!String(p.schoolAddress || '').trim();
+}
+
+/** Shrink factor for staff field text so extra ticked fields fit without overflowing. 1 = unchanged. */
+function staffFieldScale(p: any, hideHeader: boolean, comfortable = 4): number {
+  if (p.mode !== 'staff') return 1;
+  const f: string[] = p.activeFields || [];
+  let n = getStaffExtraLines(p, hideHeader).length;
+  if (f.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase()) n++;
+  if (f.includes('department') && p.department) n++;
+  if (f.includes('joining_date') && p.joiningDate?.trim()) n++;
+  if (f.includes('ref_id')) n++;
+  if (showHeaderAddress(p, hideHeader)) n++;
+  if (n <= comfortable) return 1;
+  return Math.max(0.75, 1 - (n - comfortable) * 0.035);
+}
+
+const ADDR_STYLE: React.CSSProperties = { lineHeight: 1.2, marginTop: 1, maxHeight: '2.4em', overflow: 'hidden', overflowWrap: 'anywhere' };
+
+function ExtraLines({ lines, labelColor, valueColor, align = 'center' }: { lines: { key: string; label: string; value: string }[]; labelColor: string; valueColor: string; align?: 'center' | 'left' }) {
+  return (
+    <>
+      {lines.map(l => (
+        <div key={l.key} style={{ color: valueColor, textAlign: align, maxWidth: '100%', lineHeight: 1.15, overflowWrap: 'anywhere', ...(l.key === 'address' || l.key === 'school_address' ? { maxHeight: '2.3em', overflow: 'hidden' } : {}) }}>
+          <span style={{ fontWeight: 700, color: labelColor }}>{l.label}:</span> {l.value}
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function ClassicCard(props: CardProps) {
   const isStudent = props.mode === 'student';
   const c = getCustom(props);
@@ -93,6 +180,9 @@ export function ClassicCard(props: CardProps) {
   const subtitle = isStudent ? 'STUDENT IDENTITY CARD' : 'FACULTY IDENTITY CARD';
   const p = props as any;
   const hideHeader = !!props.hideSchoolHeader;
+  const fScale = staffFieldScale(p, hideHeader);
+  const ff = c.fieldFontSize * fScale;
+  const extras = isStudent ? [] : getStaffExtraLines(p, hideHeader);
 
   return (
     <div style={{ width: '54mm', height: '86mm', background: '#fff', borderRadius: 8, overflow: 'hidden', display: 'flex', flexDirection: 'column', fontFamily: 'sans-serif', position: 'relative', border: '1px solid #e2e8f0', imageRendering: '-webkit-optimize-contrast' }}>
@@ -101,6 +191,7 @@ export function ClassicCard(props: CardProps) {
         <div style={{ background: `linear-gradient(135deg,${c.primaryColor},${c.accentColor})`, padding: `6px 8px ${c.photoSize / 2 + 2}px`, textAlign: 'center', position: 'relative' }}>
           {props.schoolLogo && <img src={props.schoolLogo} crossOrigin="anonymous" alt="" style={{ width: c.logoSize, height: c.logoSize, borderRadius: '50%', objectFit: 'contain', margin: '0 auto 2px', display: 'block' }} />}
           <div style={{ color: '#fff', fontSize: c.schoolFontSize, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.3, lineHeight: 1.2 }}>{props.schoolName}</div>
+          {showHeaderAddress(p, hideHeader) && <div style={{ color: '#e0e7ff', fontSize: Math.max(4, c.schoolFontSize * 0.62), ...ADDR_STYLE }}>{p.schoolAddress}</div>}
           <div style={{ color: '#bfdbfe', fontSize: 5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginTop: 1 }}>{subtitle}</div>
         </div>
       ) : (
@@ -125,15 +216,16 @@ export function ClassicCard(props: CardProps) {
       </div>
 
       {/* Fields */}
-      <div style={{ flex: 1, padding: '6px 8px', borderTop: '1px solid #f1f5f9', marginTop: 4, display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'center', justifyContent: 'center', fontSize: c.fieldFontSize, position: 'relative', zIndex: 10 }}>
+      <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', padding: fScale < 1 ? '3px 6px' : '6px 8px', borderTop: '1px solid #f1f5f9', marginTop: 4, display: 'flex', flexDirection: 'column', gap: fScale < 1 ? 1.5 : 5, alignItems: 'center', justifyContent: 'center', fontSize: ff, position: 'relative', zIndex: 10 }}>
         {isStudent && p.activeFields?.includes('roll_number') && p.rollNumber && <div style={{ fontWeight: 700, color: '#475569' }}>Roll # {p.rollNumber}</div>}
         {isStudent && p.activeFields?.includes('blood_group') && p.bloodGroup && <div style={{ fontWeight: 700, color: '#dc2626' }}>Blood: {p.bloodGroup}</div>}
         {isStudent && p.activeFields?.includes('emergency_contact') && p.phone && <div style={{ color: '#64748b' }}>{p.phone}</div>}
         {isStudent && p.activeFields?.includes('dob') && p.dob && <div style={{ color: '#64748b' }}>DOB: {p.dob}</div>}
-        {!isStudent && p.activeFields?.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase() && <div style={{ fontWeight: 700, color: '#334155', textTransform: 'uppercase', fontSize: c.fieldFontSize }}>{p.designation}</div>}
-        {!isStudent && p.activeFields?.includes('department') && <div style={{ color: '#64748b', textTransform: 'uppercase', fontSize: c.fieldFontSize }}>{p.department}</div>}
-        {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#94a3b8', fontSize: c.fieldFontSize * 0.9 }}>Since {p.joiningDate}</div>}
-        {!isStudent && p.activeFields?.includes('ref_id') && <div style={{ fontFamily: 'monospace', color: '#cbd5e1', fontSize: c.fieldFontSize * 0.9, letterSpacing: 1 }}>{p.refId}</div>}
+        {!isStudent && p.activeFields?.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase() && <div style={{ fontWeight: 700, color: '#334155', textTransform: 'uppercase', fontSize: ff }}>{p.designation}</div>}
+        {!isStudent && p.activeFields?.includes('department') && <div style={{ color: '#64748b', textTransform: 'uppercase', fontSize: ff }}>{p.department}</div>}
+        {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#94a3b8', fontSize: ff * 0.9 }}>Since {p.joiningDate}</div>}
+        {!isStudent && <ExtraLines lines={extras} labelColor="#334155" valueColor="#64748b" />}
+        {!isStudent && p.activeFields?.includes('ref_id') && <div style={{ fontFamily: 'monospace', color: '#cbd5e1', fontSize: ff * 0.9, letterSpacing: 1 }}>{p.refId}</div>}
       </div>
 
       {/* Background Bottom Waves */}
@@ -163,6 +255,9 @@ export function EliteCard(props: CardProps) {
 
   // Elite uses gold accents by default, but respects custom colors
   const gold = c.accentColor === DEFAULT_CUSTOM.accentColor ? '#f59e0b' : c.accentColor;
+  const fScale = staffFieldScale(p, hideHeader);
+  const ff = c.fieldFontSize * fScale;
+  const extras = isStudent ? [] : getStaffExtraLines(p, hideHeader);
   const darkBg = c.primaryColor === DEFAULT_CUSTOM.primaryColor ? '#0f172a' : c.primaryColor;
 
   return (
@@ -175,6 +270,7 @@ export function EliteCard(props: CardProps) {
         <div style={{ textAlign: 'center', padding: '5px 6px 4px' }}>
           {props.schoolLogo && <img src={props.schoolLogo} crossOrigin="anonymous" alt="" style={{ width: c.logoSize, height: c.logoSize, borderRadius: '50%', objectFit: 'contain', margin: '0 auto 2px', display: 'block', border: `1px solid ${gold}` }} />}
           <div style={{ color: gold, fontSize: c.schoolFontSize, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.5 }}>{props.schoolName}</div>
+          {showHeaderAddress(p, hideHeader) && <div style={{ color: '#94a3b8', fontSize: Math.max(4, c.schoolFontSize * 0.62), ...ADDR_STYLE }}>{p.schoolAddress}</div>}
           <div style={{ color: '#475569', fontSize: 5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1.5, marginTop: 1 }}>{isStudent ? 'STUDENT' : 'FACULTY'} CARD</div>
         </div>
       )}
@@ -200,15 +296,16 @@ export function EliteCard(props: CardProps) {
       <div style={{ height: 1, background: '#1e293b', margin: '4px 12px' }} />
 
       {/* Fields */}
-      <div style={{ flex: 1, padding: '0 8px', display: 'flex', flexDirection: 'column', gap: 2.5, alignItems: 'center', fontSize: c.fieldFontSize }}>
+      <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', padding: '0 8px', display: 'flex', flexDirection: 'column', gap: fScale < 1 ? 1.5 : 2.5, alignItems: 'center', fontSize: isStudent ? c.fieldFontSize : ff }}>
         {isStudent && p.activeFields?.includes('roll_number') && p.rollNumber && <div style={{ color: '#94a3b8', fontWeight: 700 }}>Roll # {p.rollNumber}</div>}
         {isStudent && p.activeFields?.includes('blood_group') && p.bloodGroup && <div style={{ color: '#f87171', fontWeight: 700 }}>Blood: {p.bloodGroup}</div>}
         {isStudent && p.activeFields?.includes('emergency_contact') && p.phone && <div style={{ color: '#64748b' }}>{p.phone}</div>}
         {isStudent && p.activeFields?.includes('dob') && p.dob && <div style={{ color: '#64748b' }}>DOB: {p.dob}</div>}
         {!isStudent && p.activeFields?.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase() && <div style={{ color: '#e2e8f0', fontWeight: 700, textTransform: 'uppercase' }}>{p.designation}</div>}
         {!isStudent && p.activeFields?.includes('department') && <div style={{ color: '#64748b', textTransform: 'uppercase' }}>{p.department}</div>}
-        {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#475569', fontSize: c.fieldFontSize * 0.9 }}>Since {p.joiningDate}</div>}
-        {!isStudent && p.activeFields?.includes('ref_id') && <div style={{ fontFamily: 'monospace', color: '#334155', fontSize: c.fieldFontSize * 0.9, letterSpacing: 1 }}>{p.refId}</div>}
+        {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#475569', fontSize: ff * 0.9 }}>Since {p.joiningDate}</div>}
+        {!isStudent && <ExtraLines lines={extras} labelColor="#cbd5e1" valueColor="#94a3b8" />}
+        {!isStudent && p.activeFields?.includes('ref_id') && <div style={{ fontFamily: 'monospace', color: '#334155', fontSize: ff * 0.9, letterSpacing: 1 }}>{p.refId}</div>}
       </div>
 
       {/* QR */}
@@ -233,16 +330,21 @@ export function AuroraCard(props: CardProps) {
 
   const aurora1 = c.primaryColor === DEFAULT_CUSTOM.primaryColor ? '#7c3aed' : c.primaryColor;
   const aurora2 = c.accentColor === DEFAULT_CUSTOM.accentColor ? '#a855f7' : c.accentColor;
+  const fScale = staffFieldScale(p, hideHeader);
+  const ff = c.fieldFontSize * fScale;
+  const extras = isStudent ? [] : getStaffExtraLines(p, hideHeader);
+  const headerAddr = showHeaderAddress(p, hideHeader);
 
   return (
     <div style={{ width: '54mm', height: '86mm', background: '#fff', borderRadius: 8, overflow: 'hidden', display: 'flex', flexDirection: 'column', fontFamily: 'sans-serif', border: '1px solid #e2e8f0', position: 'relative', imageRendering: '-webkit-optimize-contrast' }}>
       {/* Gradient header block */}
-      <div style={{ background: `linear-gradient(135deg,${aurora1},${aurora2},#6366f1)`, height: hideHeader ? '14mm' : '30mm', position: 'relative', flexShrink: 0 }}>
+      <div style={{ background: `linear-gradient(135deg,${aurora1},${aurora2},#6366f1)`, height: hideHeader ? '14mm' : headerAddr ? '33mm' : '30mm', position: 'relative', flexShrink: 0 }}>
         {/* School info */}
         {!hideHeader && (
           <div style={{ textAlign: 'center', padding: '6px 8px 0', position: 'relative', zIndex: 2 }}>
             {props.schoolLogo && <img src={props.schoolLogo} crossOrigin="anonymous" alt="" style={{ width: c.logoSize, height: c.logoSize, borderRadius: '50%', objectFit: 'contain', margin: '0 auto 2px', display: 'block' }} />}
             <div style={{ color: '#fff', fontSize: c.schoolFontSize, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.3 }}>{props.schoolName}</div>
+            {headerAddr && <div style={{ color: '#ede9fe', fontSize: Math.max(4, c.schoolFontSize * 0.62), ...ADDR_STYLE }}>{p.schoolAddress}</div>}
             <div style={{ color: '#ddd6fe', fontSize: 5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1.2, marginTop: 1 }}>{isStudent ? 'STUDENT' : 'FACULTY'} ID</div>
           </div>
         )}
@@ -270,15 +372,16 @@ export function AuroraCard(props: CardProps) {
       </div>
 
       {/* Fields */}
-      <div style={{ flex: 1, padding: '4px 8px 2px', display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'center', fontSize: c.fieldFontSize }}>
+      <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', padding: '4px 8px 2px', display: 'flex', flexDirection: 'column', gap: fScale < 1 ? 1.2 : 2, alignItems: 'center', fontSize: isStudent ? c.fieldFontSize : ff }}>
         {isStudent && p.activeFields?.includes('roll_number') && p.rollNumber && <div style={{ fontWeight: 700, color: '#4c1d95' }}>Roll # {p.rollNumber}</div>}
         {isStudent && p.activeFields?.includes('blood_group') && p.bloodGroup && <div style={{ fontWeight: 700, color: '#dc2626' }}>Blood: {p.bloodGroup}</div>}
         {isStudent && p.activeFields?.includes('emergency_contact') && p.phone && <div style={{ color: '#6b7280' }}>{p.phone}</div>}
         {isStudent && p.activeFields?.includes('dob') && p.dob && <div style={{ color: '#6b7280' }}>DOB: {p.dob}</div>}
         {!isStudent && p.activeFields?.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase() && <div style={{ color: '#4c1d95', fontWeight: 700, textTransform: 'uppercase' }}>{p.designation}</div>}
         {!isStudent && p.activeFields?.includes('department') && <div style={{ color: '#6b7280', textTransform: 'uppercase' }}>{p.department}</div>}
-        {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#9ca3af', fontSize: c.fieldFontSize * 0.9 }}>Since {p.joiningDate}</div>}
-        {!isStudent && p.activeFields?.includes('ref_id') && <div style={{ fontFamily: 'monospace', color: '#c4b5fd', fontSize: c.fieldFontSize * 0.9 }}>{p.refId}</div>}
+        {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#9ca3af', fontSize: ff * 0.9 }}>Since {p.joiningDate}</div>}
+        {!isStudent && <ExtraLines lines={extras} labelColor="#4c1d95" valueColor="#6b7280" />}
+        {!isStudent && p.activeFields?.includes('ref_id') && <div style={{ fontFamily: 'monospace', color: '#c4b5fd', fontSize: ff * 0.9 }}>{p.refId}</div>}
       </div>
 
       {/* QR */}
@@ -300,6 +403,8 @@ export function HorizonCard(props: CardProps) {
 
   const hColor = c.primaryColor === DEFAULT_CUSTOM.primaryColor ? '#0891b2' : c.primaryColor;
   const hDark = c.accentColor === DEFAULT_CUSTOM.accentColor ? '#0e7490' : c.accentColor;
+  const fScale = staffFieldScale(p, hideHeader, 6);
+  const extras = isStudent ? [] : getStaffExtraLines(p, hideHeader);
 
   return (
     <div style={{ width: '86mm', height: '54mm', background: '#fff', borderRadius: 8, overflow: 'hidden', display: 'flex', flexDirection: 'row', fontFamily: 'sans-serif', border: '1px solid #e2e8f0', imageRendering: '-webkit-optimize-contrast' }}>
@@ -329,6 +434,7 @@ export function HorizonCard(props: CardProps) {
             {props.schoolLogo && <img src={props.schoolLogo} crossOrigin="anonymous" alt="" style={{ width: c.logoSize, height: c.logoSize, borderRadius: '50%', objectFit: 'contain' }} />}
             <div>
               <div style={{ fontSize: c.schoolFontSize * 0.93, fontWeight: 900, color: hColor, textTransform: 'uppercase', letterSpacing: 0.3, lineHeight: 1.2 }}>{props.schoolName}</div>
+              {showHeaderAddress(p, hideHeader) && <div style={{ fontSize: Math.max(4, c.schoolFontSize * 0.6), color: '#64748b', ...ADDR_STYLE }}>{p.schoolAddress}</div>}
               <div style={{ fontSize: 5, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 1 }}>Identity Card</div>
             </div>
           </div>
@@ -341,13 +447,18 @@ export function HorizonCard(props: CardProps) {
         </div>
 
         {/* Fields micro grid */}
-        <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1px 4px', alignContent: 'start', fontSize: c.fieldFontSize * 0.92, marginTop: 2 }}>
+        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1px 4px', alignContent: 'start', fontSize: c.fieldFontSize * 0.92 * fScale, marginTop: 2 }}>
           {isStudent && p.activeFields?.includes('blood_group') && p.bloodGroup && <div style={{ color: '#dc2626', fontWeight: 700 }}>Blood: {p.bloodGroup}</div>}
           {isStudent && p.activeFields?.includes('dob') && p.dob && <div style={{ color: '#64748b' }}>DOB: {p.dob}</div>}
           {isStudent && p.activeFields?.includes('emergency_contact') && p.phone && <div style={{ color: '#64748b' }}>{p.phone}</div>}
           {!isStudent && p.activeFields?.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase() && <div style={{ color: hColor, fontWeight: 700 }}>{p.designation}</div>}
           {!isStudent && p.activeFields?.includes('department') && <div style={{ color: '#64748b' }}>{p.department}</div>}
           {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#94a3b8' }}>Since {p.joiningDate}</div>}
+          {!isStudent && extras.map(l => (
+            <div key={l.key} style={{ color: '#64748b', lineHeight: 1.15, overflowWrap: 'anywhere', minWidth: 0, ...(l.key === 'address' || l.key === 'school_address' || l.key === 'email' ? { gridColumn: '1 / -1' } : {}) }}>
+              <span style={{ fontWeight: 700, color: hColor }}>{l.label}:</span> {l.value}
+            </div>
+          ))}
         </div>
 
         {/* QR bottom right */}
@@ -370,6 +481,8 @@ export function MintCard(props: CardProps) {
 
   const mint = c.primaryColor === DEFAULT_CUSTOM.primaryColor ? '#059669' : c.primaryColor;
   const mintLight = c.accentColor === DEFAULT_CUSTOM.accentColor ? '#34d399' : c.accentColor;
+  const fScale = staffFieldScale(p, hideHeader);
+  const extras = isStudent ? [] : getStaffExtraLines(p, hideHeader);
 
   return (
     <div style={{ width: '86mm', height: '54mm', background: '#fff', borderRadius: 8, overflow: 'hidden', display: 'flex', flexDirection: 'column', fontFamily: 'sans-serif', border: `1px solid ${mintLight}40`, imageRendering: '-webkit-optimize-contrast' }}>
@@ -394,6 +507,7 @@ export function MintCard(props: CardProps) {
           {!hideHeader && (
             <>
               <div style={{ fontSize: c.schoolFontSize * 0.86, fontWeight: 900, color: mint, textTransform: 'uppercase', letterSpacing: 0.5 }}>{props.schoolName}</div>
+              {showHeaderAddress(p, hideHeader) && <div style={{ fontSize: Math.max(4, c.schoolFontSize * 0.58), color: '#64748b', ...ADDR_STYLE, marginTop: 0 }}>{p.schoolAddress}</div>}
               <div style={{ fontSize: 4.5, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 2 }}>{isStudent ? 'Student Identity Card' : 'Faculty Identity Card'}</div>
             </>
           )}
@@ -402,13 +516,14 @@ export function MintCard(props: CardProps) {
             <span>{roleBadge}</span>
           </div>
 
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 1.5, fontSize: c.fieldFontSize * 0.92, justifyContent: 'center' }}>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: fScale < 1 ? 0.8 : 1.5, fontSize: c.fieldFontSize * 0.92 * fScale, justifyContent: 'center' }}>
             {isStudent && p.activeFields?.includes('blood_group') && p.bloodGroup && <div style={{ color: '#dc2626', fontWeight: 700 }}>Blood: {p.bloodGroup}</div>}
             {isStudent && p.activeFields?.includes('dob') && p.dob && <div style={{ color: '#64748b' }}>DOB: {p.dob}</div>}
             {isStudent && p.activeFields?.includes('emergency_contact') && p.phone && <div style={{ color: '#64748b' }}>{p.phone}</div>}
             {!isStudent && p.activeFields?.includes('designation') && p.designation && p.designation.toLowerCase() !== p.role?.toLowerCase() && <div style={{ color: '#065f46', fontWeight: 700 }}>{p.designation}</div>}
             {!isStudent && p.activeFields?.includes('department') && <div style={{ color: '#64748b' }}>{p.department}</div>}
             {!isStudent && p.activeFields?.includes('joining_date') && p.joiningDate?.trim() && <div style={{ color: '#94a3b8' }}>Since {p.joiningDate}</div>}
+            {!isStudent && <ExtraLines lines={extras} labelColor="#065f46" valueColor="#64748b" align="left" />}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

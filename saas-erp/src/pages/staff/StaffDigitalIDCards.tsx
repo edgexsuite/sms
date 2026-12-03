@@ -3,10 +3,10 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { 
   Printer, Download, Loader2, Eye, EyeOff, CheckSquare, Square, 
-  Shield, Search, Ban, X 
+  Shield, Search, Ban, X, ListChecks, ChevronDown, Save, CheckCircle2
 } from 'lucide-react';
 import { cn, getBase64Image } from '../../lib/utils';
-import { CardTemplate, TemplateId, CardCustomization } from '../../lib/idCardTemplates';
+import { CardTemplate, TemplateId, CardCustomization, STAFF_CARD_FIELDS, DEFAULT_STAFF_CARD_FIELDS, getStaffExtraLines } from '../../lib/idCardTemplates';
 import { StaffCategory, getStaffCategory, STAFF_CATEGORIES } from '../../lib/staffUtils';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
@@ -31,6 +31,13 @@ export default function StaffDigitalIDCards() {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
   const [exportingCardId, setExportingCardId] = useState<string | null>(null);
+
+  // Card field options (tick which staff details print on the card)
+  const [layoutConfig, setLayoutConfig] = useState<any>({});
+  const [schoolAddressOverride, setSchoolAddressOverride] = useState<string>('');
+  const [showFieldOptions, setShowFieldOptions] = useState<boolean>(false);
+  const [savingFields, setSavingFields] = useState<boolean>(false);
+  const [fieldsSaved, setFieldsSaved] = useState<boolean>(false);
 
   useEffect(() => {
     if (userRole?.school_id) {
@@ -66,14 +73,60 @@ export default function StaffDigitalIDCards() {
     if (data?.fields) {
       setActiveFields(data.fields);
     } else {
-      setActiveFields(['designation', 'department', 'joining_date', 'ref_id']);
+      setActiveFields([...DEFAULT_STAFF_CARD_FIELDS]);
     }
+    setLayoutConfig(data?.layout_config || {});
+    setSchoolAddressOverride(data?.layout_config?.schoolAddress || '');
     setTemplate((data?.template as TemplateId) ?? 'classic');
     if (data?.layout_config?.customization) setCustomization(data.layout_config.customization);
     if (data?.layout_config?.hideSchoolHeader !== undefined) {
       setHideSchoolHeader(Boolean(data.layout_config.hideSchoolHeader));
     }
   };
+
+  const effectiveSchoolAddress = (schoolAddressOverride.trim() || schoolInfo?.address || '').trim();
+
+  const toggleCardField = (id: string) => {
+    setFieldsSaved(false);
+    setActiveFields(prev => prev.includes(id) ? prev.filter(f => f !== id) : [...prev, id]);
+  };
+
+  // Save ticked fields + school address as this school's default staff card settings
+  const saveFieldDefaults = async () => {
+    if (!userRole?.school_id) return;
+    setSavingFields(true);
+    const nextLayout = { ...layoutConfig, schoolAddress: schoolAddressOverride.trim() };
+    const { error } = await supabase
+      .from('id_card_settings')
+      .upsert({
+        school_id: userRole.school_id,
+        card_type: 'staff',
+        fields: activeFields,
+        template,
+        layout_config: nextLayout,
+      }, { onConflict: 'school_id,card_type' });
+    setSavingFields(false);
+    if (error) {
+      alert('Failed to save card field settings.');
+    } else {
+      setLayoutConfig(nextLayout);
+      setFieldsSaved(true);
+    }
+  };
+
+  // Props shared by the on-screen card and the PDF exporter
+  const staffCardExtras = (st: any) => ({
+    qualification: st.qualification || null,
+    fatherName: st.father_name || null,
+    cnic: st.cnic || null,
+    dob: st.dob || null,
+    gender: st.gender || null,
+    mobile: st.mobile_number || null,
+    email: st.email || null,
+    address: st.address || null,
+    employmentType: st.employment_type || null,
+    schoolAddress: effectiveSchoolAddress || null,
+  });
 
   const handleToggleExcludeCategory = (cat: StaffCategory | null) => {
     if (cat === null || excludedCategory === cat) {
@@ -305,6 +358,14 @@ export default function StaffDigitalIDCards() {
           pdf.setFontSize(7.5);
           pdf.text(schoolName, x + 27, y + 12.5, { align: 'center', maxWidth: 48 });
 
+          if (activeFields.includes('school_address') && effectiveSchoolAddress) {
+            pdf.setTextColor(224, 231, 255);
+            pdf.setFont('helvetica', 'normal');
+            pdf.setFontSize(3.8);
+            const addrLines = (pdf.splitTextToSize(effectiveSchoolAddress, 48) as string[]).slice(0, 1);
+            pdf.text(addrLines, x + 27, y + 14.6, { align: 'center' });
+          }
+
           // Vector Subtitle Text
           pdf.setTextColor(191, 219, 254);
           pdf.setFont('helvetica', 'bold');
@@ -369,31 +430,50 @@ export default function StaffDigitalIDCards() {
         pdf.setFont('helvetica', 'normal');
         pdf.setFontSize(5.8);
 
+        // Extra ticked fields: shrink line height/font so everything fits above the QR (y + 65)
+        const pdfExtras = getStaffExtraLines({ activeFields, phone: st.whatsapp_number, ...staffCardExtras(st) }, hideSchoolHeader);
+        let baseCount = pdfExtras.length;
+        if (activeFields.includes('designation') && st.designation && st.designation.toLowerCase() !== st.role?.toLowerCase()) baseCount++;
+        if (activeFields.includes('department') && st.department) baseCount++;
+        if (activeFields.includes('joining_date') && st.joining_date) baseCount++;
+        if (activeFields.includes('ref_id')) baseCount++;
+        const lineStep = baseCount > 0 ? Math.min(3.6, (y + 65 - fieldY) / baseCount) : 3.6;
+        const lineFont = Math.max(3.6, Math.min(5.8, lineStep * 1.6));
+        pdf.setFontSize(lineFont);
+
         if (activeFields.includes('designation') && st.designation && st.designation.toLowerCase() !== st.role?.toLowerCase()) {
           pdf.setFont('helvetica', 'bold');
           pdf.setTextColor(51, 65, 85);
           pdf.text(st.designation.toUpperCase(), x + 27, fieldY, { align: 'center', maxWidth: 46 });
-          fieldY += 3.6;
+          fieldY += lineStep;
         }
 
         if (activeFields.includes('department') && st.department) {
           pdf.setFont('helvetica', 'normal');
           pdf.setTextColor(100, 116, 139);
           pdf.text(st.department.toUpperCase(), x + 27, fieldY, { align: 'center', maxWidth: 46 });
-          fieldY += 3.6;
+          fieldY += lineStep;
         }
 
         if (activeFields.includes('joining_date') && st.joining_date) {
           pdf.setFont('helvetica', 'normal');
           pdf.setTextColor(148, 163, 184);
           pdf.text(`Since ${st.joining_date}`, x + 27, fieldY, { align: 'center' });
-          fieldY += 3.6;
+          fieldY += lineStep;
+        }
+
+        for (const line of pdfExtras) {
+          pdf.setFont('helvetica', 'normal');
+          pdf.setTextColor(71, 85, 105);
+          const txt = (pdf.splitTextToSize(`${line.label}: ${line.value}`, 46) as string[])[0];
+          pdf.text(txt, x + 27, fieldY, { align: 'center' });
+          fieldY += lineStep;
         }
 
         if (activeFields.includes('ref_id')) {
           pdf.setFont('courier', 'normal');
           pdf.setTextColor(180, 195, 215);
-          pdf.setFontSize(5.5);
+          pdf.setFontSize(Math.min(5.5, lineFont));
           pdf.text(st.id.substring(0, 8).toUpperCase(), x + 27, fieldY, { align: 'center' });
         }
 
@@ -527,6 +607,82 @@ export default function StaffDigitalIDCards() {
               <Printer className="w-4 h-4" /> Print Cards ({activePrintableStaff.length})
             </button>
           </div>
+        </div>
+
+        {/* Card Fields Options: tick which staff details to print on the card */}
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowFieldOptions(v => !v)}
+            className="w-full flex items-center justify-between gap-3 px-6 py-4 hover:bg-slate-50 transition-colors"
+          >
+            <div className="flex items-center gap-3 text-left">
+              <ListChecks className="w-5 h-5 text-indigo-600 shrink-0" />
+              <div>
+                <span className="text-xs font-black text-slate-800 uppercase tracking-tight">Card Fields &amp; School Address</span>
+                <p className="text-[10px] text-slate-400 font-bold">
+                  Tick the staff details to print on the card ({activeFields.filter(f => STAFF_CARD_FIELDS.some(x => x.id === f)).length} selected)
+                </p>
+              </div>
+            </div>
+            <ChevronDown className={cn("w-4 h-4 text-slate-400 transition-transform", showFieldOptions && "rotate-180")} />
+          </button>
+
+          {showFieldOptions && (
+            <div className="px-6 pb-6 space-y-4 border-t border-slate-100 pt-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                {STAFF_CARD_FIELDS.map(field => {
+                  const on = activeFields.includes(field.id);
+                  return (
+                    <button
+                      key={field.id}
+                      type="button"
+                      onClick={() => toggleCardField(field.id)}
+                      className={cn(
+                        "flex items-center gap-2 px-3 py-2 rounded-xl border text-left text-[11px] font-bold transition-all",
+                        on ? "bg-indigo-50 border-indigo-200 text-indigo-900" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                      )}
+                    >
+                      {on ? <CheckSquare className="w-4 h-4 text-indigo-600 shrink-0" /> : <Square className="w-4 h-4 text-slate-300 shrink-0" />}
+                      <span className="truncate">{field.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeFields.includes('school_address') && (
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-black text-slate-600 uppercase tracking-wider">School Address on Card</label>
+                  <textarea
+                    value={schoolAddressOverride}
+                    onChange={e => { setSchoolAddressOverride(e.target.value); setFieldsSaved(false); }}
+                    rows={2}
+                    placeholder={schoolInfo?.address || 'e.g. 24 Garden Town, Lahore'}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-400 focus:bg-white"
+                  />
+                  <p className="text-[10px] text-slate-400 font-medium">
+                    Leave empty to use the School Profile address{schoolInfo?.address ? '' : ' (not set yet — please type it here)'}.
+                    {hideSchoolHeader ? ' Header is hidden, so the address prints with the other fields.' : ' Printed under the school name.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[10px] text-slate-400 font-medium">
+                  Changes show in the preview below right away. Empty fields are skipped; text shrinks automatically when many fields are ticked.
+                </p>
+                <button
+                  type="button"
+                  onClick={saveFieldDefaults}
+                  disabled={savingFields}
+                  className="flex items-center gap-2 px-4 py-2 bg-[#0d1526] text-white rounded-xl font-black text-[11px] uppercase tracking-wider hover:bg-slate-800 disabled:opacity-50 transition-all shadow-md"
+                >
+                  {savingFields ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : fieldsSaved ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                  {fieldsSaved ? 'Saved' : 'Save as Default'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Categorization, Exclusion & Selection Area */}
@@ -780,6 +936,7 @@ export default function StaffDigitalIDCards() {
                   joiningDate={st.joining_date || null}
                   refId={st.id.substring(0, 8).toUpperCase()}
                   phone={st.whatsapp_number}
+                  {...staffCardExtras(st)}
                   schoolName={schoolInfo?.name || ''}
                   schoolLogo={schoolInfo?.logo_url || null}
                   qrValue={JSON.stringify({ type: 'staff_attendance', staff_id: st.id })}
